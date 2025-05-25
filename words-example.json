@@ -1,0 +1,48 @@
+{
+  "slides": [
+    {
+      "image": "page1.png",
+      "audio": "page1.mp3",
+      "video": "page1.mp4",
+      "videoStart": 4.2,
+      "text": "Mya and Khita were ready to go, With giggles and grins that started to show. 'Let's explore the forest, with tall whispering trees, With secrets that dance on the cool, gentle breeze!'",
+      "words": [
+        {
+          "word": "Mya",
+          "start": 0.12,
+          "end": 0.45
+        },
+        {
+          "word": "and",
+          "start": 0.50,
+          "end": 0.65
+        },
+        {
+          "word": "Khita",
+          "start": 0.70,
+          "end": 1.05
+        },
+        {
+          "word": "were",
+          "start": 1.10,
+          "end": 1.30
+        },
+        {
+          "word": "ready",
+          "start": 1.35,
+          "end": 1.65
+        },
+        {
+          "word": "to",
+          "start": 1.70,
+          "end": 1.80
+        },
+        {
+          "word": "go",
+          "start": 1.85,
+          "end": 2.05
+        }
+      ]
+    }
+  ]
+}

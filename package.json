@@ -7,13 +7,17 @@
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "postinstall": "nuxt prepare"
+    "postinstall": "nuxt prepare",
+    "generate-words": "node generate-words.js",
+    "demo-words": "node words-reader-demo.js"
   },
   "dependencies": {
     "gsap": "^3.12.5",
     "howler": "^2.2.4",
     "nuxt": "^3.13.0",
     "vue": "latest",
-    "vue-router": "latest"
+    "vue-router": "latest",
+    "form-data": "^4.0.0",
+    "node-fetch": "^3.3.2"
   }
 }

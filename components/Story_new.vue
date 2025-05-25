@@ -63,19 +63,52 @@
           @timeupdate="onAudioTimeUpdate"
         ></audio>
         <div 
-          class="slide-text"
+          class="slide-text-container"
           :class="{ 'fade-out': !textVisible }"
         >
-          <span
-            v-for="(word, index) in words"
-            :key="`${currentIndex}-${index}`"
-            :class="{ highlight: index === currentWordIndex }"
-          >
-            {{ word }}
-          </span>
+          <div class="slide-text-scroll" ref="textScrollContainer">
+            <div class="fade-overlay fade-top" :class="{ 'fade-visible': canScrollUp }"></div>
+            <div class="slide-text-content" ref="textContent">
+              <template v-for="(wordData, index) in currentSlideWords" :key="`${currentIndex}-${index}`">
+                <span
+                  :ref="el => setWordRef(el, index)"
+                  :class="{ 
+                    'highlight': index === currentWordIndex,
+                    'word-spoken': index < currentWordIndex,
+                    'word-clickable': !autoPlay && !speechMuted
+                  }"
+                  class="word"
+                  :data-word-index="index"
+                  @click="() => onWordClick(index, wordData)"
+                  :style="{ cursor: (!autoPlay && !speechMuted) ? 'pointer' : 'default' }"
+                >{{ wordData.word }}{{ wordData.punctuation || '' }}</span>{{ index < currentSlideWords.length - 1 ? ' ' : '' }}
+              </template>
+            </div>
+            <div class="fade-overlay fade-bottom" :class="{ 'fade-visible': canScrollDown }"></div>
+          </div>
         </div>
       </div>
     </transition>
+
+    <!-- Debug Panel -->
+    <div v-if="debugMode" class="debug-panel">
+      <div class="debug-header">
+        <h4>Word Timing Debug</h4>
+        <button @click="debugMode = false">×</button>
+      </div>
+      <div class="debug-content">
+        <p><strong>Current Time:</strong> {{ currentAudio?.currentTime?.toFixed(2) }}s</p>
+        <p><strong>Current Word Index:</strong> {{ currentWordIndex }}</p>
+        <p><strong>Total Words:</strong> {{ currentSlideWords.length }}</p>
+        <p><strong>Has Timing Data:</strong> {{ currentSlideWords[0]?.start !== null ? 'Yes' : 'No' }}</p>
+        <div v-if="currentWordIndex >= 0 && currentSlideWords[currentWordIndex]" class="current-word-info">
+          <p><strong>Current Word:</strong> "{{ currentSlideWords[currentWordIndex].word }}"</p>
+          <p v-if="currentSlideWords[currentWordIndex].start !== null">
+            <strong>Timing:</strong> {{ currentSlideWords[currentWordIndex].start?.toFixed(2) }}s - {{ currentSlideWords[currentWordIndex].end?.toFixed(2) }}s
+          </p>
+        </div>
+      </div>
+    </div>
 
     <div class="controls">
       <button 
@@ -195,6 +228,18 @@
         </g>
       </svg>
     </button>
+
+    <!-- Debug toggle button -->
+    <button 
+      class="control-button debug-toggle"
+      @click="debugMode = !debugMode"
+      aria-label="Toggle debug mode"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+        <path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Debug</span>
+    </button>
   </div>
 </template>
 
@@ -222,6 +267,7 @@ const backgroundMusicLoaded = ref(false)
 
 const currentIndex = ref(0)
 const words = ref([])
+const currentSlideWords = ref([])
 const currentWordIndex = ref(-1)
 const isTextDone = ref(false)
 const isTransitioning = ref(false)
@@ -275,6 +321,25 @@ const isAudioInitializing = ref(false)
 // Add music mute state
 const musicMuted = ref(false)
 
+// Add debug mode for word timing
+const debugMode = ref(false)
+
+// Add refs for text scrolling
+const textScrollContainer = ref(null)
+const textContent = ref(null)
+const wordRefs = ref([])
+
+// Add scroll state tracking
+const canScrollUp = ref(false)
+const canScrollDown = ref(false)
+
+// Function to set word refs
+function setWordRef(el, index) {
+  if (el) {
+    wordRefs.value[index] = el
+  }
+}
+
 // Add music toggle function
 function toggleMusic() {
   musicMuted.value = !musicMuted.value
@@ -289,6 +354,36 @@ function toggleMusic() {
 
 // Modify onMounted
 onMounted(async () => {
+  // Add keyboard shortcut for debug mode
+  const handleKeyPress = (event) => {
+    if (event.key === 'd' && event.ctrlKey) {
+      event.preventDefault()
+      debugMode.value = !debugMode.value
+    }
+  }
+  
+  document.addEventListener('keydown', handleKeyPress)
+  
+  // Store the cleanup function
+  const originalUnmount = onBeforeUnmount
+  onBeforeUnmount(() => {
+    document.removeEventListener('keydown', handleKeyPress)
+    if (originalUnmount) originalUnmount()
+  })
+
+  // Add scroll event listener for text container
+  const handleScroll = () => {
+    updateScrollState()
+  }
+  
+  // Add scroll listener when text container is available
+  watch(textScrollContainer, (newContainer) => {
+    if (newContainer) {
+      newContainer.addEventListener('scroll', handleScroll, { passive: true })
+      updateScrollState() // Initial scroll state update
+    }
+  }, { immediate: true })
+
   if ('speechSynthesis' in window) {
     try {
       const audio = new Audio();
@@ -379,7 +474,9 @@ function resetCurrentAudio() {
 }
 
 function prepareSlide() {
-  words.value = currentSlide.value.text.split(' ')
+  // Prepare words with timing data using the normalization helper
+  currentSlideWords.value = normalizeWordData(currentSlide.value)
+  words.value = currentSlideWords.value.map(w => w.word)
   currentWordIndex.value = -1
   isTextDone.value = false
   videoReady.value = false
@@ -387,6 +484,9 @@ function prepareSlide() {
   audioLoaded.value = false
   audioEnded.value = false
   videoEnded.value = false
+
+  // Reset word refs for new slide
+  wordRefs.value = []
 
   videoLoaded.value = false
   videoReady.value = false
@@ -398,12 +498,19 @@ function prepareSlide() {
     currentVideo.value.load();
     
     const handleVideoLoad = () => {
-      if (!speechMuted.value && currentAudio.value && !isAudioInitializing.value) {
+      if (!speechMuted.value && currentAudio.value && !isAudioInitializing.value && autoPlay.value) {
+        // Only auto-start audio when auto-play is enabled
         isAudioInitializing.value = true
         currentAudio.value.load();
-      } else {
+      } else if (autoPlay.value) {
+        // Only auto-start video when auto-play is enabled
         videoReady.value = true;
         currentVideo.value.play().catch(err => console.warn('Video playback failed:', err));
+      } else {
+        // When auto-play is off, prepare video but don't start it
+        videoReady.value = true;
+        // Mark slide as ready for interaction
+        isTextDone.value = true;
       }
     };
 
@@ -412,8 +519,9 @@ function prepareSlide() {
     // Add new listener
     currentVideo.value.addEventListener('loadeddata', handleVideoLoad, { once: true });
   } else {
-    // Image-only slides
-    if (!speechMuted.value && currentAudio.value && !isAudioInitializing.value) {
+    // Image-only slides or when auto-play is off
+    if (!speechMuted.value && currentAudio.value && !isAudioInitializing.value && autoPlay.value) {
+      // Only play audio automatically when auto-play is enabled
       isAudioInitializing.value = true
       currentAudio.value.load()
       currentAudio.value.play().catch(err => {
@@ -423,6 +531,10 @@ function prepareSlide() {
     } else if (autoPlay.value) {
       clearTimeout(autoPlayTimeout.value)
       autoPlayTimeout.value = setTimeout(() => nextSlide(), 3000)
+    } else {
+      // When auto-play is off, mark slide as ready for interaction
+      // Text is already visible, words are ready for clicking
+      isTextDone.value = true
     }
   }
   isTransitioning.value = false
@@ -474,7 +586,10 @@ function onAudioLoaded() {
 function onAudioEnded() {
   isAudioInitializing.value = false
   audioEnded.value = true
-  textVisible.value = false
+  // Keep text visible when auto-play is off so words can be clicked
+  if (autoPlay.value) {
+    textVisible.value = false
+  }
   checkSlideCompletion()
 }
 
@@ -540,6 +655,9 @@ function toggleAutoPlay() {
     } else {
       nextSlide()
     }
+  } else if (!autoPlay.value) {
+    // When auto-play is turned off, make sure text is visible for clicking
+    textVisible.value = true
   }
 }
 
@@ -567,13 +685,166 @@ function toggleSpeech() {
 }
 
 function onAudioTimeUpdate() {
-  if (currentAudio.value) {
-    const time = currentAudio.value.currentTime
-    const duration = currentAudio.value.duration
-    const wordCount = words.value.length
-    const wordIndex = Math.floor((time / duration) * wordCount)
-    currentWordIndex.value = Math.min(wordIndex, wordCount - 1)
+  if (currentAudio.value && currentSlideWords.value.length > 0) {
+    const currentTime = currentAudio.value.currentTime
+    
+    // Use precise word timing if available
+    if (currentSlideWords.value[0].start !== null) {
+      // Find the current word based on precise timing with improved sensitivity
+      let newWordIndex = -1
+      let foundActiveWord = false
+      
+      for (let i = 0; i < currentSlideWords.value.length; i++) {
+        const word = currentSlideWords.value[i]
+        // Reduced buffer for better sensitivity to short words
+        const startBuffer = Math.max(0.02, word.end - word.start < 0.2 ? 0.01 : 0.03)
+        const endBuffer = Math.max(0.05, word.end - word.start < 0.2 ? 0.03 : 0.08)
+        const startTime = word.start - startBuffer
+        const endTime = word.end + endBuffer
+        
+        if (currentTime >= startTime && currentTime <= endTime) {
+          newWordIndex = i
+          foundActiveWord = true
+          break
+        }
+      }
+      
+      // If no word is currently active, find the most appropriate word
+      if (!foundActiveWord) {
+        // Find the last word that has started with better precision for short words
+        for (let i = currentSlideWords.value.length - 1; i >= 0; i--) {
+          const word = currentSlideWords.value[i]
+          const startBuffer = Math.max(0.02, word.end - word.start < 0.2 ? 0.01 : 0.03)
+          
+          if (currentTime >= word.start - startBuffer) {
+            newWordIndex = i
+            break
+          }
+        }
+        
+        // If we're before all words, set to -1 (no word highlighted)
+        if (newWordIndex === -1 && currentTime < currentSlideWords.value[0].start - 0.02) {
+          newWordIndex = -1
+        }
+      }
+      
+      // Only update if the word index actually changed
+      if (currentWordIndex.value !== newWordIndex) {
+        currentWordIndex.value = newWordIndex
+        // Auto-scroll to the current word
+        scrollToCurrentWord()
+      }
+      
+      // Check if all words have been spoken
+      const lastWord = currentSlideWords.value[currentSlideWords.value.length - 1]
+      if (lastWord && currentTime >= lastWord.end + 0.3) {
+        isTextDone.value = true
+      }
+    } else {
+      // Fallback to duration-based highlighting for slides without timing data
+      const duration = currentAudio.value.duration
+      if (duration > 0) {
+        const wordCount = currentSlideWords.value.length
+        const progress = currentTime / duration
+        const wordIndex = Math.floor(progress * wordCount)
+        const newWordIndex = Math.min(wordIndex, wordCount - 1)
+        
+        if (currentWordIndex.value !== newWordIndex) {
+          currentWordIndex.value = newWordIndex
+          scrollToCurrentWord()
+        }
+        
+        // Mark as done when near the end
+        if (progress >= 0.95) {
+          isTextDone.value = true
+        }
+      }
+    }
   }
+}
+
+// Add auto-scroll function
+function scrollToCurrentWord() {
+  if (currentWordIndex.value >= 0 && wordRefs.value[currentWordIndex.value] && textScrollContainer.value) {
+    const wordElement = wordRefs.value[currentWordIndex.value]
+    const scrollContainer = textScrollContainer.value
+    
+    if (wordElement && scrollContainer) {
+      const containerRect = scrollContainer.getBoundingClientRect()
+      const wordRect = wordElement.getBoundingClientRect()
+      
+      // Calculate relative position of word within container
+      const wordTop = wordRect.top - containerRect.top + scrollContainer.scrollTop
+      const wordBottom = wordTop + wordRect.height
+      
+      const containerHeight = scrollContainer.clientHeight
+      const scrollTop = scrollContainer.scrollTop
+      const visibleTop = scrollTop
+      const visibleBottom = scrollTop + containerHeight
+      
+      // Check if word is outside visible area with tighter thresholds for compact layout
+      if (wordTop < visibleTop + containerHeight * 0.15 || wordBottom > visibleBottom - containerHeight * 0.15) {
+        // Smooth scroll to center the word in the container
+        const targetScroll = wordTop - containerHeight / 2 + wordRect.height / 2
+        
+        scrollContainer.scrollTo({
+          top: Math.max(0, targetScroll),
+          behavior: 'smooth'
+        })
+      }
+      
+      // Update scroll state for fade overlays
+      updateScrollState()
+    }
+  }
+}
+
+// Add function to update scroll state
+function updateScrollState() {
+  if (textScrollContainer.value) {
+    const container = textScrollContainer.value
+    const scrollTop = container.scrollTop
+    const scrollHeight = container.scrollHeight
+    const clientHeight = container.clientHeight
+    
+    canScrollUp.value = scrollTop > 5 // Small threshold to account for precision
+    canScrollDown.value = scrollTop < scrollHeight - clientHeight - 5
+  }
+}
+
+// Helper functions for punctuation handling
+function extractPunctuation(word) {
+  const punctuationRegex = /[.,!?;:'"()[\]{}]/g
+  const matches = word.match(punctuationRegex)
+  return matches ? matches.join('') : ''
+}
+
+function removePunctuation(word) {
+  return word.replace(/[.,!?;:'"()[\]{}]/g, '')
+}
+
+// Helper function to normalize word data
+function normalizeWordData(slide) {
+  if (!slide.words || slide.words.length === 0) {
+    // Create word data from text if none exists
+    const textWords = slide.text.split(/\s+/)
+    return textWords.map((word, index) => ({
+      word: removePunctuation(word),
+      start: null,
+      end: null,
+      punctuation: extractPunctuation(word),
+      originalWord: word
+    }))
+  }
+  
+  // Normalize existing word data
+  return slide.words.map(wordData => ({
+    word: typeof wordData === 'string' ? removePunctuation(wordData) : removePunctuation(wordData.word),
+    start: typeof wordData === 'string' ? null : wordData.start,
+    end: typeof wordData === 'string' ? null : wordData.end,
+    punctuation: typeof wordData === 'string' ? extractPunctuation(wordData) : extractPunctuation(wordData.word),
+    originalWord: typeof wordData === 'string' ? wordData : wordData.word
+  }))
 }
 
 // Add background music loaded handler
@@ -582,6 +853,44 @@ function onBackgroundMusicLoaded() {
   if (!needsUserInteraction.value) {
     backgroundMusic.value.volume = 0.2
     backgroundMusic.value.play().catch(err => console.warn('Background music playback failed:', err))
+  }
+}
+
+// Add word click handler for individual word playback
+function onWordClick(wordIndex, wordData) {
+  // Only allow word clicking when auto-play is off and speech is not muted
+  if (autoPlay.value || speechMuted.value) {
+    return
+  }
+  
+  // Use the browser's Speech Synthesis API to speak just this word
+  if ('speechSynthesis' in window) {
+    // Cancel any ongoing speech
+    window.speechSynthesis.cancel()
+    
+    const utterance = new SpeechSynthesisUtterance(wordData.word)
+    utterance.rate = 0.9
+    utterance.pitch = 1.1
+    utterance.volume = 1.0
+    
+    // Briefly highlight the clicked word
+    const previousWordIndex = currentWordIndex.value
+    currentWordIndex.value = wordIndex
+    
+    utterance.onend = () => {
+      // Reset highlight after speaking
+      setTimeout(() => {
+        currentWordIndex.value = previousWordIndex
+      }, 100)
+    }
+    
+    utterance.onerror = (event) => {
+      console.warn('Speech synthesis error:', event.error)
+      // Reset highlight on error
+      currentWordIndex.value = previousWordIndex
+    }
+    
+    window.speechSynthesis.speak(utterance)
   }
 }
 </script>
@@ -609,6 +918,89 @@ function onBackgroundMusicLoaded() {
 
 .slide.current {
   z-index: 2;
+}
+
+/* Text container at very bottom with space for 1 button each side */
+.slide-text-container {
+  position: absolute;
+  bottom: 10px; /* Move up 10px from bottom */
+  left: clamp(64px, 8vw, 80px); /* Space for 1 navigation button on left */
+  right: clamp(64px, 8vw, 80px); /* Space for 1 navigation button on right */
+  
+  height: 4em;
+  min-height: 4em;
+  max-height: 4em;
+  
+  z-index: 3;
+  opacity: 1;
+  transition: opacity 0.5s ease;
+}
+
+.slide-text-container.fade-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.slide-text-scroll {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow-y: auto; /* Allow vertical scrolling */
+  overflow-x: hidden; /* Hide horizontal overflow */
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.15); /* Light translucent background */
+  backdrop-filter: blur(20px); /* Strong blur effect */
+  -webkit-backdrop-filter: blur(20px); /* Safari support */
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  scroll-behavior: smooth; /* Smooth scrolling */
+}
+
+.slide-text-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.slide-text-content {
+  position: relative;
+  text-align: center;
+  font-size: clamp(0.8rem, 1.8vw, 1.1rem); /* Smaller font for more compact layout */
+  color: #1a1a1a; /* Dark text for better readability on light background */
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8); /* Light text shadow for depth */
+  padding: 0.6rem 0.8rem; /* Balanced padding */
+  line-height: 1.3; /* Tighter line height */
+  font-weight: 500; /* Medium weight for better readability */
+  
+  /* Allow content to flow naturally for scrolling */
+  box-sizing: border-box;
+  min-height: 100%; /* Ensure it fills container height */
+  
+  /* Text wrapping */
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  hyphens: auto;
+  
+  /* Remove line-clamp to allow scrolling */
+  display: block;
+}
+
+/* Text content inner wrapper for line clamping */
+.slide-text-content::before {
+  content: '';
+  display: block;
+  width: 100%;
+}
+
+/* Enhanced fade overlays for better visual indication of text overflow */
+.fade-top {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.5) 0%,
+    rgba(0, 0, 0, 0.3) 60%,
+    transparent 100%
+  );
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .slide-text {
@@ -654,57 +1046,19 @@ function onBackgroundMusicLoaded() {
 }
 
 .controls {
-  position: fixed;
-  top: 0;
+  position: absolute;
+  top: 50%;
   left: 0;
   right: 0;
-  bottom: 0;
-  pointer-events: none;
+  height: 0;
   z-index: 4;
+  pointer-events: none;
 }
 
 .control-button {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 1rem;
-  color: white;
-  opacity: 0.7;
-  transition: all 0.3s ease;
-  pointer-events: auto;
-}
-
-.control-button:hover {
-  opacity: 1;
-  transform: translateY(-50%) scale(1.1);
-}
-
-.control-button.left {
-  left: max(0.5rem, 2%);
-}
-
-.control-button.right {
-  right: max(0.5rem, 2%);
-}
-
-.chevron {
-  width: clamp(24px, 5vw, 48px);
-  height: clamp(24px, 5vw, 48px);
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
-}
-
-/* Replace the existing replay-button styles with these */
-.control-button.auto-play,
-.control-button.replay {
   position: fixed;
-  bottom: max(0.5rem, 2%);
-  width: clamp(36px, 8vw, 48px);
-  height: clamp(36px, 8vw, 48px);
-  background: rgba(0, 0, 0, 0.5);
-  border: none;
+  background: rgba(0, 0, 0, 0.7);
+  border: 2px solid rgba(255, 255, 255, 0.3);
   border-radius: 50%;
   cursor: pointer;
   color: white;
@@ -714,28 +1068,149 @@ function onBackgroundMusicLoaded() {
   transition: all 0.3s ease;
   z-index: 4;
   pointer-events: auto;
-  transform: none; /* Remove the translateY that was affecting these buttons */
-  top:auto;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+.control-button:hover {
+  background: rgba(0, 0, 0, 0.85);
+  border-color: rgba(255, 255, 255, 0.6);
+  transform: scale(1.1);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+
+.control-button:active {
+  transform: scale(0.95);
+  transition: transform 0.1s ease;
+}
+
+/* Navigation buttons */
+.control-button.left,
+.control-button.right {
+  top: 50%;
+  transform: translateY(-50%);
+  width: clamp(48px, 6vw, 64px);
+  height: clamp(48px, 6vw, 64px);
+}
+
+.control-button.left {
+  left: max(1rem, 2%);
+}
+
+.control-button.right {
+  right: max(1rem, 2%);
+}
+
+.control-button.left:hover,
+.control-button.right:hover {
+  transform: translateY(-50%) scale(1.1);
+}
+
+.control-button.left:active,
+.control-button.right:active {
+  transform: translateY(-50%) scale(0.95);
+}
+
+.chevron {
+  width: clamp(24px, 4vw, 32px);
+  height: clamp(24px, 4vw, 32px);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
+}
+
+/* Bottom control buttons */
+.control-button.auto-play,
+.control-button.replay {
+  bottom: max(1rem, 2%);
+  width: clamp(44px, 7vw, 56px);
+  height: clamp(44px, 7vw, 56px);
+  background: rgba(20, 20, 20, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  transform: none;
+  top: auto;
 }
 
 .control-button.auto-play {
-  right: max(0.5rem, 2%);
+  bottom: max(1rem, 2%); /* Align with text area and speech button */
+  right: max(1rem, 2%); /* Keep on right side */
 }
 
 .control-button.replay {
-  right: clamp(3.5rem, 12vw, 6rem);
+  right: clamp(4rem, 10vw, 6rem);
 }
 
 .control-button.auto-play:hover,
 .control-button.replay:hover {
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(30, 30, 30, 0.9);
+  border-color: rgba(255, 255, 255, 0.5);
   transform: scale(1.1);
 }
 
 .control-button.auto-play svg,
 .control-button.replay svg {
-  width: 24px;
-  height: 24px;
+  width: clamp(20px, 4vw, 28px);
+  height: clamp(20px, 4vw, 28px);
+}
+
+/* Speech toggle button - positioned on left side */
+.control-button.speech-toggle {
+  bottom: max(1rem, 2%); /* Align with text area */
+  left: max(1rem, 2%); /* Move to left side */
+  right: auto; /* Remove right positioning */
+  width: clamp(44px, 7vw, 56px);
+  height: clamp(44px, 7vw, 56px);
+  background: rgba(20, 20, 20, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  transform: none;
+  top: auto;
+}
+
+/* Music toggle button - positioned above auto-play button on right */
+.control-button.music-toggle {
+  bottom: clamp(60px, 12vh, 120px); /* Position above auto-play button */
+  right: max(1rem, 2%); /* Keep on right side */
+  left: auto; /* Remove left positioning */
+  width: clamp(44px, 7vw, 56px);
+  height: clamp(44px, 7vw, 56px);
+  background: rgba(20, 20, 20, 0.8);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  transform: none;
+  top: auto;
+}
+
+.control-button.speech-toggle:hover,
+.control-button.music-toggle:hover {
+  background: rgba(30, 30, 30, 0.9);
+  border-color: rgba(255, 255, 255, 0.5);
+  transform: scale(1.1);
+}
+
+.control-button.speech-toggle svg,
+.control-button.music-toggle svg {
+  width: clamp(20px, 4vw, 28px);
+  height: clamp(20px, 4vw, 28px);
+}
+
+/* Button labels for speech and music toggles */
+.control-button.speech-toggle span,
+.control-button.music-toggle span {
+  position: absolute;
+  top: 8px;
+  text-transform: uppercase;
+  font-size: clamp(8px, 1.8vw, 11px);
+  opacity: 0.7;
+  font-weight: bold;
+  letter-spacing: 0.5px;
+}
+
+/* Auto-play button label */
+.control-button.auto-play span {
+  position: absolute;
+  top: 8px;
+  text-transform: uppercase;
+  font-size: clamp(8px, 1.8vw, 11px);
+  opacity: 0.7;
+  font-weight: bold;
+  letter-spacing: 0.5px;
 }
 
 .fade-enter-active,
@@ -796,111 +1271,168 @@ video.slide-media.video-ready {
 }
 
 @media (max-width: 768px) {
-  .slide-text {
-    width: 76%;
-    bottom: max(2%, 10px);
-    padding: 0.4rem clamp(2rem, 4vw, 2.5rem);
-    font-size: clamp(0.7rem, 2vw, 1.2rem);
+  .slide-text-container {
+    left: clamp(52px, 10vw, 68px); /* Space for 1 navigation button on left */
+    right: clamp(52px, 10vw, 68px); /* Space for 1 navigation button on right */
+    bottom: 10px; /* Move up 10px from bottom */
+    height: 3em; /* Ultra-compact for mobile */
+    min-height: 3em;
+    max-height: 3em;
   }
   
-  .control-button {
-    padding: 0.4rem;
+  .slide-text-content {
+    font-size: clamp(0.7rem, 2.5vw, 1rem);
+    line-height: 1.2;
+    padding: 0.4rem 0.6rem;
+  }
+  
+  .control-button.left,
+  .control-button.right {
+    width: clamp(40px, 8vw, 52px);
+    height: clamp(40px, 8vw, 52px);
+  }
+  
+  /* Update button positioning for mobile */
+  .control-button.speech-toggle {
+    bottom: max(0.5rem, 1%); /* Align with text area */
+    left: max(0.5rem, 1%); /* Move to left side */
+    right: auto;
+    width: clamp(36px, 8vw, 48px);
+    height: clamp(36px, 8vw, 48px);
+  }
+  
+  .control-button.music-toggle {
+    bottom: clamp(50px, 10vh, 80px); /* Position above auto-play */
+    right: max(0.5rem, 1%); /* Keep on right side */
+    left: auto;
+    width: clamp(36px, 8vw, 48px);
+    height: clamp(36px, 8vw, 48px);
+  }
+
+  .control-button.auto-play,
+  .control-button.replay {
+    width: clamp(36px, 8vw, 48px);
+    height: clamp(36px, 8vw, 48px);
+    bottom: max(0.5rem, 1%); /* Align with speech button */
+  }
+  
+  .control-button.auto-play {
+    right: max(0.5rem, 1%); /* Keep on right side */
+  }
+
+  .chevron {
+    width: clamp(20px, 5vw, 28px);
+    height: clamp(20px, 5vw, 28px);
   }
 
   .control-button.auto-play svg,
   .control-button.replay svg,
-  .control-button.speech-toggle svg {
-    width: clamp(18px, 4vw, 24px);
-    height: clamp(18px, 4vw, 24px);
+  .control-button.speech-toggle svg,
+  .control-button.music-toggle svg {
+    width: clamp(16px, 4vw, 22px);
+    height: clamp(16px, 4vw, 22px);
   }
 
-  .control-button.auto-play span {
-    font-size: clamp(8px, 2vw, 10px);
+  .control-button.auto-play span,
+  .control-button.speech-toggle span,
+  .control-button.music-toggle span {
+    font-size: clamp(6px, 2vw, 9px);
+    top: 6px;
   }
 }
 @media (max-height: 480px) {
-   .control-button{ transform:scale(0.7) !important; }
-   .control-button.music-toggle {
-     bottom: clamp(3rem, 10vw, 2rem)
-   }
-}
-@media (max-width: 480px) {
-  .slide-text {
-    width: 70%;
-    padding: 0.3rem clamp(1.5rem, 3vw, 2rem);
+  .control-button.left,
+  .control-button.right {
+    transform: translateY(-50%) scale(0.8);
+  }
+  
+  /* Update button positioning for landscape mode */
+  .control-button.speech-toggle {
+    transform: scale(0.8);
+    bottom: max(0.4rem, 0.8%); /* Align with text area */
+    left: max(0.4rem, 0.8%); /* Move to left side */
+    right: auto;
+  }
+  
+  .control-button.music-toggle {
+    transform: scale(0.8);
+    bottom: clamp(35px, 8vh, 55px); /* Position above auto-play */
+    right: max(0.4rem, 0.8%); /* Keep on right side */
+    left: auto;
+  }
+  
+  .control-button.auto-play,
+  .control-button.replay {
+    transform: scale(0.8);
+    bottom: max(0.4rem, 0.8%); /* Align with speech button */
+  }
+   
+  /* Ultra-compact layout for landscape orientation */
+  .slide-text-container {
+    height: 2.4em; /* Extremely compact for landscape */
+    min-height: 2.4em;
+    max-height: 2.4em;
+    bottom: 10px; /* Move up 10px from bottom */
+    left: clamp(44px, 12vw, 60px);
+    right: clamp(44px, 12vw, 60px);
+  }
+   
+  .slide-text-content {
+    font-size: clamp(0.65rem, 2.2vmin, 0.9rem);
+    line-height: 1.15;
+    padding: 0.3rem 0.5rem;
   }
 }
-.control-button.auto-play span{
-   position: absolute;
-   text-transform: uppercase;
-   font-size:12px;
-   opacity:0.6;
-   font-weight:bold;
-   top:10px;
-}
 
-/* Replace the speech-toggle button styles */
-.control-button.speech-toggle {
-  position: fixed;
-  bottom: max(0.5rem, 2%);
-  left: max(0.5rem, 2%);
-  width: clamp(36px, 8vw, 48px);
-  height: clamp(36px, 8vw, 48px);
-  background: rgba(0, 0, 0, 0.5);
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-  color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.3s ease;
-  z-index: 4;
-  pointer-events: auto;
-  transform: none; /* Reset any transform */
-  top: auto;
-}
-
-.control-button.speech-toggle:hover {
-  background: rgba(0, 0, 0, 0.7);
-  transform: scale(1.1); /* Only scale, no translation */
-}
-
-/* Make sure span behaves the same as auto-play span */
-.control-button.speech-toggle span {
-  position: absolute;
-  text-transform: uppercase;
-  font-size: 12px;
-  opacity: 0.6;
-  font-weight: bold;
-  top: 10px;
-}
-
-/* Add music toggle button styles */
-.control-button.music-toggle {
-  position: fixed;
-  bottom: clamp(3.5rem, 12vw, 6rem);
-  left: max(0.5rem, 2%);
-  width: clamp(36px, 8vw, 48px);
-  height: clamp(36px, 8vw, 48px);
-  background: rgba(0, 0, 0, 0.5);
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-  color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.3s ease;
-  z-index: 4;
-  pointer-events: auto;
-  transform: none;
-  top: auto;
-}
-
-.control-button.music-toggle:hover {
-  background: rgba(0, 0, 0, 0.7);
-  transform: scale(1.1);
+@media (max-width: 480px) {
+  .slide-text-container {
+    left: clamp(40px, 12vw, 52px); /* Space for 1 navigation button on left */
+    right: clamp(40px, 12vw, 52px); /* Space for 1 navigation button on right */
+    height: 2.6em; /* Very compact for small screens */
+    min-height: 2.6em;
+    max-height: 2.6em;
+    bottom: 10px; /* Move up 10px from bottom */
+  }
+  
+  .slide-text-content {
+    font-size: clamp(0.65rem, 3.2vw, 0.9rem);
+    line-height: 1.15;
+    padding: 0.3rem 0.4rem;
+  }
+  
+  .control-button.left,
+  .control-button.right {
+    width: clamp(36px, 10vw, 44px);
+    height: clamp(36px, 10vw, 44px);
+  }
+  
+  /* Update button positioning for very small screens */
+  .control-button.speech-toggle {
+    bottom: max(0.3rem, 0.5%); /* Align with text area */
+    left: max(0.3rem, 0.5%); /* Move to left side */
+    right: auto;
+    width: clamp(32px, 9vw, 40px);
+    height: clamp(32px, 9vw, 40px);
+  }
+  
+  .control-button.music-toggle {
+    bottom: clamp(42px, 9vh, 60px); /* Position above auto-play */
+    right: max(0.3rem, 0.5%); /* Keep on right side */
+    left: auto;
+    width: clamp(32px, 9vw, 40px);
+    height: clamp(32px, 9vw, 40px);
+  }
+  
+  .control-button.auto-play,
+  .control-button.replay {
+    width: clamp(32px, 9vw, 40px);
+    height: clamp(32px, 9vw, 40px);
+    bottom: max(0.3rem, 0.5%); /* Align with speech button */
+  }
+  
+  .control-button.auto-play {
+    right: max(0.3rem, 0.5%); /* Keep on right side */
+  }
 }
 
 .interaction-overlay {
@@ -948,5 +1480,132 @@ video.slide-media.video-ready {
   font-size: 14px;
   text-transform: uppercase;
   letter-spacing: 1px;
+}
+
+/* Clean word highlighting styles - no movement/jarring */
+.word {
+  display: inline;
+  transition: color 0.2s ease, text-shadow 0.2s ease, background-color 0.2s ease;
+  padding: 1px 2px;
+  border-radius: 3px;
+  margin: 0;
+}
+
+.word.highlight {
+  background-color: rgba(255, 235, 59, 0.9);
+  color: #1a1a1a;
+  font-weight: 600;
+  text-shadow: none;
+  box-shadow: 0 0 6px rgba(255, 235, 59, 0.3);
+}
+
+.word.word-spoken {
+  /* Keep spoken words the same color as regular text - no fading */
+  opacity: 1;
+  color: inherit;
+}
+
+.word.word-clickable {
+  transition: all 0.2s ease;
+}
+
+.word.word-clickable:hover {
+  background-color: rgba(255, 193, 7, 0.3); /* Light amber background on hover */
+  border-radius: 3px;
+  transform: scale(1.05);
+}
+
+.word:not(.highlight):not(.word-spoken) {
+  color: inherit;
+}
+
+/* Debug panel styles */
+.debug-panel {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  width: 300px;
+  background: rgba(0, 0, 0, 0.9);
+  color: white;
+  border-radius: 8px;
+  z-index: 1000;
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.debug-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 15px;
+  border-bottom: 1px solid #333;
+}
+
+.debug-header h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.debug-header button {
+  background: none;
+  border: none;
+  color: white;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.debug-content {
+  padding: 15px;
+}
+
+.debug-content p {
+  margin: 5px 0;
+  line-height: 1.4;
+}
+
+.current-word-info {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #333;
+}
+
+/* Debug toggle button */
+.control-button.debug-toggle {
+  position: fixed;
+  bottom: clamp(7rem, 20vw, 9rem);
+  left: max(0.5rem, 2%);
+  width: clamp(36px, 8vw, 48px);
+  height: clamp(36px, 8vw, 48px);
+  background: rgba(0, 0, 0, 0.5);
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.3s ease;
+  z-index: 4;
+  pointer-events: auto;
+}
+
+.control-button.debug-toggle:hover {
+  background: rgba(0, 0, 0, 0.7);
+  transform: scale(1.1);
+}
+
+.control-button.debug-toggle span {
+  position: absolute;
+  text-transform: uppercase;
+  font-size: 10px;
+  opacity: 0.6;
+  font-weight: bold;
+  top: 8px;
 }
 </style>
