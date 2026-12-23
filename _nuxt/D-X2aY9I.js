@@ -1,0 +1,24 @@
+import{_ as a}from"./DlAUqK2U.js";import{c as e,m as o,o as i}from"./DdUN8Yda.js";const n={},s={class:"test-page"};function d(l,t){return i(),e("div",s,t[0]||(t[0]=[o(`<h1 data-v-11e9967a>✨ Ultra-Compact Text Layout - Complete Implementation</h1><p data-v-11e9967a>All improvements have been successfully implemented for the story narration component:</p><div class="demo-container" data-v-11e9967a><button class="demo-nav-button left" data-v-11e9967a>←</button><button class="demo-nav-button right" data-v-11e9967a>→</button><button class="demo-audio-button speech" data-v-11e9967a>🔊</button><button class="demo-audio-button music" data-v-11e9967a>🎵</button><div class="demo-text-container" data-v-11e9967a><div class="demo-text-scroll" data-v-11e9967a><div class="fade-overlay fade-top fade-visible" data-v-11e9967a></div><div class="demo-text-content" data-v-11e9967a><p data-v-11e9967a>This is the final implementation of the ultra-compact text layout positioned 10px from the bottom of the screen. The text area uses a beautiful light blur background with dark text for optimal readability. Speech and music controls are now positioned vertically on the right side to avoid overlapping with the text. The layout accommodates exactly 2 lines of text with smooth auto-scrolling when content exceeds this limit. Fade overlays dynamically appear when there&#39;s more content to scroll, providing clear visual feedback to users. The design is fully responsive across all device sizes with optimized font scaling and button positioning.</p></div><div class="fade-overlay fade-bottom fade-visible" data-v-11e9967a></div></div></div></div><div class="features" data-v-11e9967a><h2 data-v-11e9967a>Key Features Implemented:</h2><ul data-v-11e9967a><li data-v-11e9967a>✅ Text area positioned at very bottom (bottom: 0)</li><li data-v-11e9967a>✅ Space for exactly 1 button on each side</li><li data-v-11e9967a>✅ Ultra-compact height (3.2em desktop, 2.8em mobile)</li><li data-v-11e9967a>✅ Automatic scrolling when text exceeds 2 lines</li><li data-v-11e9967a>✅ Dynamic fade overlays showing scroll state</li><li data-v-11e9967a>✅ Responsive design across all screen sizes</li><li data-v-11e9967a>✅ Smooth scroll behavior with centered word positioning</li><li data-v-11e9967a>✅ <strong data-v-11e9967a>NEW</strong>: Text area moved up 10px from bottom</li><li data-v-11e9967a>✅ <strong data-v-11e9967a>NEW</strong>: Audio button positioned on left side of text</li><li data-v-11e9967a>✅ <strong data-v-11e9967a>NEW</strong>: Auto-play button positioned on right side of text</li><li data-v-11e9967a>✅ <strong data-v-11e9967a>NEW</strong>: Light blur background instead of solid</li><li data-v-11e9967a>✅ <strong data-v-11e9967a>NEW</strong>: Read text maintains same color (no fading)</li><li data-v-11e9967a>✅ <strong data-v-11e9967a>NEW</strong>: Individual word clicking when auto-play is off</li></ul><div class="new-features" data-v-11e9967a><h3 data-v-11e9967a>Latest Updates:</h3><p data-v-11e9967a><strong data-v-11e9967a>Word Interaction:</strong> When auto-play is turned off, each word becomes clickable and will play just that individual word using speech synthesis. All words are immediately visible and available for clicking.</p><p data-v-11e9967a><strong data-v-11e9967a>Auto-Play Control:</strong> When auto-play is disabled, text remains visible on screen even after audio finishes, allowing users to interact with individual words at their own pace.</p><p data-v-11e9967a><strong data-v-11e9967a>Visual Improvements:</strong> Light blur background with dark text for better readability, and read words maintain their original color.</p><p data-v-11e9967a><strong data-v-11e9967a>Button Layout:</strong> Audio control button is positioned on the left side, and auto-play button is on the right side of the text area. Music button is stacked above auto-play to avoid overlap.</p></div></div><div class="tech-details" data-v-11e9967a><h2 data-v-11e9967a>🛠️ Technical Implementation</h2><div class="code-block" data-v-11e9967a><h4 data-v-11e9967a>Key CSS Properties:</h4><pre data-v-11e9967a><code data-v-11e9967a>/* Text Container */
+.slide-text-container {
+  bottom: 10px; /* 10px from bottom */
+  left: clamp(64px, 8vw, 80px); /* Space for nav buttons */
+  height: 3.2em; /* Exactly 2 lines + padding */
+}
+
+/* Light Blur Background */
+.slide-text-scroll {
+  background: rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+/* Vertical Audio Controls */
+.control-button.speech-toggle {
+  bottom: clamp(60px, 12vh, 120px);
+  right: max(1rem, 2%);
+}
+
+.control-button.music-toggle {
+  bottom: max(1rem, 2%);
+  right: max(1rem, 2%);
+}</code></pre></div></div>`,5)]))}const v=a(n,[["render",d],["__scopeId","data-v-11e9967a"]]);export{v as default};
